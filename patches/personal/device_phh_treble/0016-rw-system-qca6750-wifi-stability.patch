@@ -1,29 +1,41 @@
-From 4f77b5a188eec6a61d654ec0e01a547de05878c1 Mon Sep 17 00:00:00 2001
+From c2106dc5954b854bff05440bcf336cf08efdbc1a Mon Sep 17 00:00:00 2001
 From: lionelpnt <lionelpnt@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 22:33:14 +0100
-Subject: [PATCH] rw-system: stabilize QCA6750 WCNSS_qcom_cfg.ini on iPlay 70
- mini Ultra
+Subject: [PATCH] rw-system: stabilize QCA6750 WCNSS_qcom_cfg.ini and enable
+ SSR on iPlay 70 mini Ultra
 
 ---
- rw-system.sh | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ rw-system.sh | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
 
 diff --git a/rw-system.sh b/rw-system.sh
-index 8ca3209..9207b8d 100644
+index 8ca3209..891ce24 100644
 --- a/rw-system.sh
 +++ b/rw-system.sh
-@@ -1341,3 +1341,15 @@ if grep -q '^mremap: arg3 == 3$' /vendor/etc/seccomp_policy/samsung.software.med
+@@ -1341,3 +1341,27 @@ if grep -q '^mremap: arg3 == 3$' /vendor/etc/seccomp_policy/samsung.software.med
      chcon -h u:object_r:vendor_configs_file:s0 /vendor/etc/seccomp_policy/samsung.software.media.c2-base-policy
      chmod 644 /vendor/etc/seccomp_policy/samsung.software.media.c2-base-policy
  fi
 +
 +# Stabilize QCA6750 Wi-Fi on ALLDOCUBE iPlay 70 Mini Ultra against firmware hang/reboot
 +if [ -f /vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini ] && getprop ro.product.vendor.model | grep -qi "iPlay 70 mini Ultra"; then
++    setprop persist.vendor.ssr.restart_level ALL_ENABLE
++    for r in /sys/class/remoteproc/remoteproc*/recovery; do
++        [ -e "$r" ] && echo enabled > "$r"
++    done
 +    cp /vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini /mnt/phh/qca6750_WCNSS_qcom_cfg.ini
 +    sed -i -e 's/^gDot11Mode=0$/gDot11Mode=9/' \
 +           -e 's/^bcast_twt=1$/bcast_twt=0/' \
 +           -e 's/^gRuntimePM=2$/gRuntimePM=0/' \
-+           -e 's/^gEnableSWLM=1$/gEnableSWLM=0/' /mnt/phh/qca6750_WCNSS_qcom_cfg.ini
++           -e 's/^gEnableSWLM=1$/gEnableSWLM=0/' \
++           -e 's/^FastRoamEnabled=1$/FastRoamEnabled=0/' \
++           -e 's/^gRrmEnable=1$/gRrmEnable=0/' \
++           -e 's/^gActiveMcBcBpfMode=1$/gActiveMcBcBpfMode=0/' \
++           -e 's/^gActiveUcBpfMode=2$/gActiveUcBpfMode=0/' \
++           -e 's/^gEnableFastPath=1$/gEnableFastPath=0/' \
++           -e 's/^dp_rx_fisa_enable=1$/dp_rx_fisa_enable=0/' \
++           -e 's/^gEnableNUDTracking=1$/gEnableNUDTracking=0/' \
++           -e 's/^gEnableSifsBurst=1$/gEnableSifsBurst=0/' /mnt/phh/qca6750_WCNSS_qcom_cfg.ini
 +    mount -o bind /mnt/phh/qca6750_WCNSS_qcom_cfg.ini /vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini
 +    chcon -h u:object_r:vendor_configs_file:s0 /vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini
 +    chmod 644 /vendor/etc/wifi/qca6750/WCNSS_qcom_cfg.ini
