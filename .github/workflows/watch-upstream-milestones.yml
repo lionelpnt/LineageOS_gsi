@@ -1,0 +1,147 @@
+name: Watch Upstream LineageOS 24 / Android 17 Milestones
+
+on:
+  schedule:
+    # Monthly check on the 15th at 09:00 UTC (shortly after monthly Android ASB)
+    - cron: '0 9 15 * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check-milestones:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check upstream branches and notify on new milestones
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          TOKEN = os.environ["GITHUB_TOKEN"]
+          SELF_REPO = os.environ["REPO"]
+          OWNER = SELF_REPO.split("/")[0]
+          HEADERS = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {TOKEN}",
+              "User-Agent": "upstream-milestone-watcher",
+          }
+
+          def gh_get(url):
+              req = urllib.request.Request(url, headers=HEADERS)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      return json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as e:
+                  if e.code == 404:
+                      return None
+                  raise
+
+          def gh_post(url, payload):
+              data = json.dumps(payload).encode("utf-8")
+              req = urllib.request.Request(
+                  url,
+                  data=data,
+                  headers={**HEADERS, "Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          def get_commit_info(repo, branch):
+              b = gh_get(f"https://api.github.com/repos/{repo}/branches/{branch}")
+              if not b:
+                  return None
+              commit = b["commit"]
+              sha = commit["sha"][:7]
+              c_meta = commit.get("commit", {})
+              date = c_meta.get("committer", {}).get("date") or c_meta.get("author", {}).get("date") or ""
+              date = date[:10]
+              msg = (c_meta.get("message") or "").splitlines()[0].strip()
+              if len(msg) > 72:
+                  msg = msg[:69] + "..."
+              return {"branch": branch, "sha": sha, "full_sha": commit["sha"], "date": date, "msg": msg}
+
+          rows = []
+          state_items = []
+
+          # 1. Watch MisterZtr repos for any lineage-24* branch
+          for repo in ["MisterZtr/LineageOS_gsi", "MisterZtr/treble_manifest"]:
+              branches = gh_get(f"https://api.github.com/repos/{repo}/branches?per_page=100") or []
+              matched = sorted(b["name"] for b in branches if re.match(r"^lineage-24", b["name"]))
+              if matched:
+                  for br in matched:
+                      info = get_commit_info(repo, br)
+                      state_items.append(f"{repo}:{br}:{info['full_sha']}")
+                      url = f"https://github.com/{repo}/tree/{br}"
+                      rows.append(
+                          f"| [`{repo}`](https://github.com/{repo}) | [`{br}`]({url}) | `{info['sha']}` ({info['date']}) — {info['msg']} |"
+                      )
+              else:
+                  state_items.append(f"{repo}:none")
+                  rows.append(
+                      f"| [`{repo}`](https://github.com/{repo}) | _Not yet created_ | Watching for `lineage-24*` |"
+                  )
+
+          # 2. Watch TrebleDroid repos for android-17.0 branch
+          for repo in ["TrebleDroid/device_phh_treble", "TrebleDroid/vendor_interfaces"]:
+              info = get_commit_info(repo, "android-17.0")
+              if info:
+                  state_items.append(f"{repo}:android-17.0:{info['full_sha']}")
+                  url = f"https://github.com/{repo}/tree/android-17.0"
+                  rows.append(
+                      f"| [`{repo}`](https://github.com/{repo}) | [`android-17.0`]({url}) | `{info['sha']}` ({info['date']}) — {info['msg']} |"
+                  )
+              else:
+                  state_items.append(f"{repo}:android-17.0:none")
+                  rows.append(
+                      f"| [`{repo}`](https://github.com/{repo}) | _Not found_ | Watching for `android-17.0` |"
+                  )
+
+          if not any(":none" not in item for item in state_items):
+              print("No Android 17 / LineageOS 24.0 upstream milestones exist yet.")
+              raise SystemExit(0)
+
+          fingerprint = hashlib.sha256("\n".join(state_items).encode("utf-8")).hexdigest()
+          marker = f"<!-- milestone-state: {fingerprint} -->"
+
+          issues = gh_get(f"https://api.github.com/repos/{SELF_REPO}/issues?state=all&per_page=20") or []
+          for iss in issues:
+              if iss.get("title", "").startswith("[Upstream Milestone]"):
+                  if marker in (iss.get("body") or ""):
+                      print("No new upstream milestone changes since last report.")
+                      raise SystemExit(0)
+                  break
+
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+          body = "\n".join([
+              f"@{OWNER} — New upstream Android 17 / LineageOS 24.0 milestone updates were detected:",
+              "",
+              "| Repository | Branch | Latest Commit |",
+              "|---|---|---|",
+              *rows,
+              "",
+              f"_Automated check via [watch-upstream-milestones.yml](https://github.com/{SELF_REPO}/actions)._",
+              marker,
+          ])
+
+          created = gh_post(
+              f"https://api.github.com/repos/{SELF_REPO}/issues",
+              {
+                  "title": f"[Upstream Milestone] Android 17 / LineageOS 24.0 updates detected ({today})",
+                  "body": body,
+                  "assignees": [OWNER],
+              },
+          )
+          print(f"Created issue #{created['number']}: {created['html_url']}")
+          PY
